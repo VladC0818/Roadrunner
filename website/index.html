@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Roadrunner – European Roads &amp; Gas Stations</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #1a2332;
+      --border: #2d3a4f;
+      --text: #e8edf4;
+      --muted: #8b9cb3;
+      --accent: #3b82f6;
+      --motorway: #e74c3c;
+      --national: #3498db;
+      --departmental: #2ecc71;
+      --fuel: #f39c12;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+
+    #app { display: flex; flex-direction: column; height: 100%; }
+
+    header {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+      padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--border);
+    }
+    header h1 { font-size: 1.25rem; font-weight: 600; letter-spacing: -0.02em; }
+    header h1 span { color: var(--accent); }
+    header p { font-size: 0.8rem; color: var(--muted); margin-top: 2px; }
+
+    .header-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .btn {
+      padding: 8px 14px; border: 1px solid var(--border); border-radius: 8px;
+      background: #243044; color: var(--text); font-size: 0.85rem; cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .btn:hover { background: #2d3f58; border-color: var(--accent); }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-primary:hover { background: #2563eb; }
+
+    #map-wrap { flex: 1; position: relative; min-height: 0; }
+    #map { width: 100%; height: 100%; }
+
+    #sidebar {
+      position: absolute; top: 12px; left: 12px; z-index: 1000;
+      width: 300px; max-height: calc(100% - 24px); overflow-y: auto;
+      background: rgba(26, 35, 50, 0.95); backdrop-filter: blur(8px);
+      border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px; box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+    }
+    #sidebar h2 { font-size: 0.95rem; margin-bottom: 12px; color: var(--text); }
+    #sidebar h3 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 14px 0 8px; }
+
+    .layer-item {
+      display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+      border-radius: 8px; cursor: pointer; transition: background 0.15s;
+    }
+    .layer-item:hover { background: rgba(255,255,255,0.05); }
+    .layer-item input { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+    .swatch { width: 28px; height: 4px; border-radius: 2px; flex-shrink: 0; }
+    .swatch.motorway { background: var(--motorway); height: 5px; }
+    .swatch.national { background: var(--national); }
+    .swatch.departmental { background: var(--departmental); }
+    .swatch.fuel { width: 14px; height: 14px; border-radius: 50%; background: var(--fuel); border: 2px solid #fff; }
+    .layer-label { flex: 1; font-size: 0.88rem; }
+    .layer-meta { font-size: 0.72rem; color: var(--muted); }
+
+    .legend-note, .stats { font-size: 0.78rem; color: var(--muted); line-height: 1.5; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+    .stats strong { color: var(--text); }
+
+    #status-bar {
+      position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 1000;
+      background: rgba(26, 35, 50, 0.95); border: 1px solid var(--border); border-radius: 999px;
+      padding: 8px 18px; font-size: 0.8rem; color: var(--muted);
+      display: flex; align-items: center; gap: 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+      max-width: 90%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    #status-bar.loading::before {
+      content: ""; width: 14px; height: 14px; border: 2px solid var(--border);
+      border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .leaflet-control-attribution { font-size: 10px !important; background: rgba(255,255,255,0.85) !important; }
+
+    /* Hide Leaflet default zoom – we use custom controls */
+    .leaflet-control-zoom { display: none !important; }
+
+    #zoom-controls {
+      position: absolute; top: 12px; right: 12px; z-index: 1000;
+      display: flex; flex-direction: column;
+      background: rgba(26, 35, 50, 0.95); backdrop-filter: blur(8px);
+      border: 1px solid var(--border); border-radius: 10px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+      overflow: hidden;
+    }
+    #zoom-controls button {
+      width: 40px; height: 40px; border: none; background: transparent;
+      color: var(--text); font-size: 1.5rem; font-weight: 300; line-height: 1;
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+      transition: background 0.15s, color 0.15s;
+      font-family: system-ui, sans-serif;
+    }
+    #zoom-controls button:hover { background: rgba(59, 130, 246, 0.2); color: #fff; }
+    #zoom-controls button:active { background: rgba(59, 130, 246, 0.35); }
+    #zoom-controls button:disabled { opacity: 0.35; cursor: not-allowed; }
+    #zoom-controls .zoom-divider {
+      height: 1px; background: var(--border); margin: 0 6px;
+    }
+
+    /* Gas station detail panel */
+    #station-panel {
+      position: absolute; top: 12px; right: 64px; z-index: 1001;
+      width: 320px; max-height: calc(100% - 24px); overflow-y: auto;
+      background: rgba(26, 35, 50, 0.98); backdrop-filter: blur(10px);
+      border: 1px solid var(--border); border-radius: 12px;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+      transform: translateX(calc(100% + 80px));
+      opacity: 0; pointer-events: none;
+      transition: transform 0.25s ease, opacity 0.25s ease;
+    }
+    #station-panel.open {
+      transform: translateX(0); opacity: 1; pointer-events: auto;
+    }
+    #station-panel .panel-header {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+      padding: 16px 16px 12px; border-bottom: 1px solid var(--border);
+    }
+    #station-panel .panel-header h2 {
+      font-size: 1rem; font-weight: 600; line-height: 1.3; color: var(--text);
+      display: flex; align-items: center; gap: 8px;
+    }
+    #station-panel .panel-header h2::before {
+      content: ""; width: 10px; height: 10px; border-radius: 50%;
+      background: var(--fuel); border: 2px solid #fff; flex-shrink: 0;
+      box-shadow: 0 0 0 2px rgba(243, 156, 18, 0.4);
+    }
+    #station-panel .panel-close {
+      width: 32px; height: 32px; border: none; border-radius: 8px;
+      background: #243044; color: var(--muted); font-size: 1.25rem; line-height: 1;
+      cursor: pointer; flex-shrink: 0; transition: background 0.15s, color 0.15s;
+    }
+    #station-panel .panel-close:hover { background: #2d3f58; color: var(--text); }
+    #station-panel .panel-body { padding: 12px 16px 16px; }
+    #station-panel .panel-section {
+      margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    }
+    #station-panel .panel-section:last-child { margin-bottom: 0; padding-bottom: 0; border-bottom: none; }
+    #station-panel .panel-section h3 {
+      font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em;
+      color: var(--muted); margin-bottom: 8px;
+    }
+    #station-panel .info-row {
+      display: flex; justify-content: space-between; gap: 12px;
+      font-size: 0.85rem; margin-bottom: 6px; line-height: 1.4;
+    }
+    #station-panel .info-row .label { color: var(--muted); flex-shrink: 0; }
+    #station-panel .info-row .value { color: var(--text); text-align: right; word-break: break-word; }
+    #station-panel .placeholder-box {
+      background: rgba(255, 255, 255, 0.04); border: 1px dashed var(--border);
+      border-radius: 8px; padding: 10px 12px; font-size: 0.8rem; color: var(--muted);
+      font-style: italic; line-height: 1.45;
+    }
+    #station-panel .panel-link {
+      display: inline-flex; align-items: center; gap: 6px; margin-top: 8px;
+      font-size: 0.82rem; color: var(--accent); text-decoration: none;
+    }
+    #station-panel .panel-link:hover { text-decoration: underline; }
+
+    /* Fuel dots on map */
+    .fuel-dot-marker { cursor: pointer; }
+
+    #zoom-hint {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 999;
+      background: rgba(26, 35, 50, 0.92); border: 1px solid var(--border); border-radius: 12px;
+      padding: 20px 28px; text-align: center; max-width: 340px;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4); pointer-events: none;
+      transition: opacity 0.3s;
+    }
+    #zoom-hint.hidden { opacity: 0; visibility: hidden; }
+    #zoom-hint strong { display: block; font-size: 1rem; margin-bottom: 6px; color: var(--text); }
+    #zoom-hint span { font-size: 0.85rem; color: var(--muted); line-height: 1.45; }
+
+    @media (max-width: 640px) {
+      #sidebar { width: calc(100% - 24px); max-height: 45%; top: auto; bottom: 56px; }
+      #station-panel {
+        right: 12px; left: 12px; width: auto; top: auto; bottom: 56px; max-height: 50%;
+      }
+      #station-panel.open { transform: translateY(0); }
+      #station-panel { transform: translateY(calc(100% + 60px)); }
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div>
+      <h1><span>Roadrunner</span> – Europe Roads &amp; Gas Stations</h1>
+      <p>OpenStreetMap data · Highways · National roads · Departmental roads · Fuel stations</p>
+    </div>
+    <div class="header-actions">
+      <button class="btn" id="btn-europe" type="button">Fit Europe</button>
+      <button class="btn btn-primary" id="btn-reload" type="button">Reload visible area</button>
+    </div>
+  </header>
+
+  <div id="map-wrap">
+    <div id="map"></div>
+
+    <aside id="sidebar">
+      <h2>Map layers</h2>
+
+      <h3>Road network</h3>
+      <label class="layer-item">
+        <input type="checkbox" id="layer-motorway" checked />
+        <span class="swatch motorway"></span>
+        <span class="layer-label">Highways (motorways)<span class="layer-meta"><br />Autoroutes · Autobahn · Motorvei</span></span>
+      </label>
+      <label class="layer-item">
+        <input type="checkbox" id="layer-national" checked />
+        <span class="swatch national"></span>
+        <span class="layer-label">National roads<span class="layer-meta"><br />Trunk &amp; primary · Routes nationales</span></span>
+      </label>
+      <label class="layer-item">
+        <input type="checkbox" id="layer-departmental" checked />
+        <span class="swatch departmental"></span>
+        <span class="layer-label">Departmental roads<span class="layer-meta"><br />Secondary &amp; tertiary · Routes départementales</span></span>
+      </label>
+
+      <h3>Points of interest</h3>
+      <label class="layer-item">
+        <input type="checkbox" id="layer-fuel" checked />
+        <span class="swatch fuel"></span>
+        <span class="layer-label">Gas stations<span class="layer-meta"><br />amenity=fuel (OSM)</span></span>
+      </label>
+
+      <div class="legend-note">
+        Data loads only for the <strong>visible map area</strong> at your current zoom level.
+        Zoom in to see roads and gas stations (from level 8+).
+        Click an orange dot to open gas station details.
+      </div>
+
+      <div class="stats" id="stats">
+        <strong>Visible area:</strong> —<br />
+        <strong>Road segments:</strong> 0<br />
+        <strong>Gas stations:</strong> 0
+      </div>
+    </aside>
+
+    <div id="zoom-controls" aria-label="Map zoom controls">
+      <button id="btn-zoom-in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+      <div class="zoom-divider"></div>
+      <button id="btn-zoom-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+    </div>
+
+    <aside id="station-panel" aria-label="Gas station details" aria-hidden="true">
+      <div class="panel-header">
+        <h2 id="station-panel-title">Gas station</h2>
+        <button class="panel-close" id="station-panel-close" type="button" title="Close" aria-label="Close">×</button>
+      </div>
+      <div class="panel-body">
+        <div class="panel-section" id="station-panel-osm">
+          <h3>From OpenStreetMap</h3>
+          <div id="station-panel-osm-content"></div>
+          <a class="panel-link" id="station-panel-osm-link" href="#" target="_blank" rel="noopener">View on OpenStreetMap ↗</a>
+        </div>
+        <div class="panel-section">
+          <h3>Notes</h3>
+          <div class="placeholder-box" id="station-panel-notes">Your custom notes will appear here.</div>
+        </div>
+        <div class="panel-section">
+          <h3>Fuel prices</h3>
+          <div class="placeholder-box" id="station-panel-prices">Price information will be added later.</div>
+        </div>
+        <div class="panel-section">
+          <h3>Services &amp; amenities</h3>
+          <div class="placeholder-box" id="station-panel-services">Services information will be added later.</div>
+        </div>
+        <div class="panel-section">
+          <h3>Opening hours</h3>
+          <div class="placeholder-box" id="station-panel-hours">Opening hours will be added later.</div>
+        </div>
+        <div class="panel-section">
+          <h3>Contact</h3>
+          <div class="placeholder-box" id="station-panel-contact">Contact details will be added later.</div>
+        </div>
+      </div>
+    </aside>
+
+    <div id="zoom-hint">
+      <strong>Zoom in to load this area</strong>
+      <span>Roads and gas stations appear only for the zone on screen.<br />Use + to zoom to level 8 or higher.</span>
+    </div>
+
+    <div id="status-bar">Pan and zoom to explore Europe</div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script>
+(function () {
+  'use strict';
+
+  /* ── Europe bounds (approx.) ───────────────────────────────────────── */
+  const EUROPE_BOUNDS = [[34.5, -25.0], [71.5, 45.0]];
+  const EUROPE_CENTER = [54.0, 15.0];
+  const EUROPE_ZOOM   = 5;
+
+  /* Minimum zoom to load any overlay – keeps requests to the visible zone only */
+  const MIN_LOAD_ZOOM = 8;
+
+  const OVERPASS_URLS = [
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
+  ];
+
+  const ROAD_STYLES = {
+    motorway:       { color: '#e74c3c', weight: 4, opacity: 0.9 },
+    motorway_link:  { color: '#e74c3c', weight: 2.5, opacity: 0.75, dashArray: '6 4' },
+    trunk:          { color: '#2980b9', weight: 3.5, opacity: 0.85 },
+    trunk_link:     { color: '#2980b9', weight: 2.5, opacity: 0.7, dashArray: '6 4' },
+    primary:        { color: '#3498db', weight: 3, opacity: 0.85 },
+    primary_link:   { color: '#3498db', weight: 2, opacity: 0.7, dashArray: '6 4' },
+    secondary:      { color: '#27ae60', weight: 2.5, opacity: 0.8 },
+    secondary_link: { color: '#27ae60', weight: 2, opacity: 0.65, dashArray: '5 4' },
+    tertiary:       { color: '#2ecc71', weight: 2, opacity: 0.75 },
+    tertiary_link:  { color: '#2ecc71', weight: 1.5, opacity: 0.6, dashArray: '4 4' }
+  };
+
+  const LAYER_CONFIG = {
+    motorway: {
+      checkbox: 'layer-motorway',
+      minZoom: 8,
+      highways: ['motorway', 'motorway_link'],
+      group: null
+    },
+    national: {
+      checkbox: 'layer-national',
+      minZoom: 9,
+      highways: ['trunk', 'trunk_link', 'primary', 'primary_link'],
+      group: null
+    },
+    departmental: {
+      checkbox: 'layer-departmental',
+      minZoom: 11,
+      highways: ['secondary', 'secondary_link', 'tertiary', 'tertiary_link'],
+      group: null
+    },
+    fuel: {
+      checkbox: 'layer-fuel',
+      minZoom: 8,
+      group: null
+    }
+  };
+
+  let map;
+  let loadTimer = null;
+  let activeFetch = null;
+  let lastBboxKey = '';
+  let overpassIndex = 0;
+  let loadZoneRect = null;
+
+  const counts = { roads: 0, fuel: 0 };
+
+  /* Custom station details – add your data here, keyed by OSM id (e.g. "node/123456") */
+  const CUSTOM_STATION_DATA = {
+    // Example:
+    // "node/123456": {
+    //   notes: "Good stop on the way to Lyon",
+    //   prices: "Diesel 1.72€ · SP95 1.85€",
+    //   services: "Shop, toilets, air pump",
+    //   hours: "24/7",
+    //   contact: "+33 1 23 45 67 89"
+    // }
+  };
+
+  const stationRegistry = {};
+  let selectedStationId = null;
+  let selectedMarker = null;
+  let fuelMarkers = [];
+
+  const stationPanel      = document.getElementById('station-panel');
+  const stationPanelTitle = document.getElementById('station-panel-title');
+  const stationPanelOsm   = document.getElementById('station-panel-osm-content');
+  const stationPanelLink  = document.getElementById('station-panel-osm-link');
+  const zoomHint          = document.getElementById('zoom-hint');
+
+  /* ── Map init ───────────────────────────────────────────────────────── */
+  map = L.map('map', {
+    center: EUROPE_CENTER,
+    zoom: EUROPE_ZOOM,
+    minZoom: 4,
+    maxZoom: 18,
+    worldCopyJump: false,
+    zoomControl: false,
+    preferCanvas: true
+  });
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    maxZoom: 19
+  }).addTo(map);
+
+  map.setMaxBounds([[-10, -40], [82, 60]]);
+
+  Object.keys(LAYER_CONFIG).forEach(function (key) {
+    LAYER_CONFIG[key].group = L.layerGroup().addTo(map);
+  });
+
+  /* ── UI helpers ─────────────────────────────────────────────────────── */
+  const statusEl = document.getElementById('status-bar');
+  const statsEl  = document.getElementById('stats');
+
+  function setStatus(msg, loading) {
+    statusEl.textContent = msg;
+    statusEl.classList.toggle('loading', !!loading);
+  }
+
+  function updateStats(bbox) {
+    const sw = bbox.getSouthWest();
+    const ne = bbox.getNorthEast();
+    statsEl.innerHTML =
+      '<strong>Visible area:</strong> ' +
+      sw.lat.toFixed(2) + '°N, ' + sw.lng.toFixed(2) + '°E → ' +
+      ne.lat.toFixed(2) + '°N, ' + ne.lng.toFixed(2) + '°E<br />' +
+      '<strong>Road segments:</strong> ' + counts.roads.toLocaleString() + '<br />' +
+      '<strong>Gas stations:</strong> ' + counts.fuel.toLocaleString();
+  }
+
+  function bboxKey(bbox) {
+    const sw = bbox.getSouthWest();
+    const ne = bbox.getNorthEast();
+    const z = map.getZoom();
+    return [z, sw.lat.toFixed(3), sw.lng.toFixed(3), ne.lat.toFixed(3), ne.lng.toFixed(3)].join('|');
+  }
+
+  function getLoadBbox() {
+    return map.getBounds();
+  }
+
+  function isViewportTooLarge(bbox, zoom) {
+    const sw = bbox.getSouthWest();
+    const ne = bbox.getNorthEast();
+    const latSpan = Math.abs(ne.lat - sw.lat);
+    const lngSpan = Math.abs(ne.lng - sw.lng);
+    const maxSpan = zoom < 9 ? 6 : zoom < 11 ? 3 : 1.5;
+    return latSpan > maxSpan || lngSpan > maxSpan;
+  }
+
+  function updateLoadZoneOutline(bbox) {
+    if (loadZoneRect) {
+      map.removeLayer(loadZoneRect);
+      loadZoneRect = null;
+    }
+    if (map.getZoom() < MIN_LOAD_ZOOM) return;
+    loadZoneRect = L.rectangle(bbox, {
+      color: '#3b82f6',
+      weight: 1.5,
+      opacity: 0.6,
+      fillColor: '#3b82f6',
+      fillOpacity: 0.04,
+      dashArray: '8 6',
+      interactive: false
+    }).addTo(map);
+  }
+
+  function updateZoomHint(zoom) {
+    zoomHint.classList.toggle('hidden', zoom >= MIN_LOAD_ZOOM);
+  }
+
+  function isLayerEnabled(key) {
+    return document.getElementById(LAYER_CONFIG[key].checkbox).checked;
+  }
+
+  function clearLayerGroups() {
+    Object.keys(LAYER_CONFIG).forEach(function (key) {
+      LAYER_CONFIG[key].group.clearLayers();
+    });
+    counts.roads = 0;
+    counts.fuel = 0;
+    fuelMarkers = [];
+    selectedMarker = null;
+  }
+
+  /* ── Fuel dot styling ───────────────────────────────────────────────── */
+  function getFuelDotRadius(zoom) {
+    return Math.max(9, Math.min(16, zoom + 2));
+  }
+
+  function getFuelDotStyle(selected) {
+    const zoom = map ? map.getZoom() : 10;
+    const r = getFuelDotRadius(zoom);
+    if (selected) {
+      return {
+        radius: r + 4,
+        fillColor: '#f39c12',
+        color: '#3b82f6',
+        weight: 3,
+        opacity: 1,
+        fillOpacity: 1
+      };
+    }
+    return {
+      radius: r,
+      fillColor: '#f39c12',
+      color: '#ffffff',
+      weight: 3,
+      opacity: 1,
+      fillOpacity: 1
+    };
+  }
+
+  function updateFuelDotSizes() {
+    const zoom = map.getZoom();
+    fuelMarkers.forEach(function (item) {
+      const isSelected = item.stationId === selectedStationId;
+      const style = getFuelDotStyle(isSelected);
+      item.marker.setStyle(style);
+    });
+  }
+
+  function buildStationRecord(el, lat, lon) {
+    const tags = el.tags || {};
+    const stationId = el.type + '/' + el.id;
+    const fuels = [];
+    if (tags['fuel:diesel'] === 'yes') fuels.push('Diesel');
+    if (tags['fuel:octane_95'] === 'yes') fuels.push('SP95');
+    if (tags['fuel:octane_98'] === 'yes') fuels.push('SP98');
+    if (tags['fuel:lpg'] === 'yes') fuels.push('LPG');
+    if (tags['fuel:e10'] === 'yes') fuels.push('E10');
+
+    return {
+      id: stationId,
+      osmType: el.type,
+      osmId: el.id,
+      lat: lat,
+      lon: lon,
+      name: tags.name || tags.brand || tags.operator || 'Gas station',
+      brand: tags.brand || '',
+      operator: tags.operator || '',
+      address: [tags['addr:street'], tags['addr:housenumber'], tags['addr:postcode'], tags['addr:city']]
+        .filter(Boolean).join(', '),
+      fuels: fuels.length ? fuels.join(' · ') : '',
+      openingHours: tags.opening_hours || '',
+      phone: tags.phone || tags['contact:phone'] || '',
+      website: tags.website || '',
+      osmUrl: 'https://www.openstreetmap.org/' + el.type + '/' + el.id
+    };
+  }
+
+  function setPlaceholderContent(el, customText, defaultText) {
+    if (customText) {
+      el.textContent = customText;
+      el.classList.remove('placeholder-box');
+      el.style.fontStyle = 'normal';
+      el.style.color = 'var(--text)';
+    } else {
+      el.textContent = defaultText;
+      el.classList.add('placeholder-box');
+      el.style.fontStyle = 'italic';
+      el.style.color = 'var(--muted)';
+    }
+  }
+
+  function openStationPanel(station) {
+    selectedStationId = station.id;
+    stationRegistry[station.id] = station;
+
+    stationPanelTitle.textContent = station.name;
+
+    const rows = [
+      ['Brand', station.brand],
+      ['Operator', station.operator],
+      ['Address', station.address],
+      ['Coordinates', station.lat.toFixed(5) + '°, ' + station.lon.toFixed(5) + '°'],
+      ['Fuel types', station.fuels],
+      ['OSM hours', station.openingHours],
+      ['Phone', station.phone]
+    ].filter(function (row) { return row[1]; });
+
+    stationPanelOsm.innerHTML = rows.map(function (row) {
+      return '<div class="info-row"><span class="label">' + escapeHtml(row[0]) +
+        '</span><span class="value">' + escapeHtml(row[1]) + '</span></div>';
+    }).join('') || '<div class="placeholder-box">No extra OSM data for this station.</div>';
+
+    stationPanelLink.href = station.osmUrl;
+    const oldWeb = document.getElementById('station-panel-website');
+    if (oldWeb) oldWeb.remove();
+    if (station.website) {
+      stationPanelLink.insertAdjacentHTML('afterend',
+        '<a class="panel-link" id="station-panel-website" href="' + escapeHtml(station.website) +
+        '" target="_blank" rel="noopener">Station website ↗</a>');
+    }
+
+    const custom = CUSTOM_STATION_DATA[station.id] || {};
+    setPlaceholderContent(document.getElementById('station-panel-notes'),
+      custom.notes, 'Your custom notes will appear here.');
+    setPlaceholderContent(document.getElementById('station-panel-prices'),
+      custom.prices, 'Price information will be added later.');
+    setPlaceholderContent(document.getElementById('station-panel-services'),
+      custom.services, 'Services information will be added later.');
+    setPlaceholderContent(document.getElementById('station-panel-hours'),
+      custom.hours || station.openingHours, 'Opening hours will be added later.');
+    setPlaceholderContent(document.getElementById('station-panel-contact'),
+      custom.contact || station.phone, 'Contact details will be added later.');
+
+    stationPanel.classList.add('open');
+    stationPanel.setAttribute('aria-hidden', 'false');
+  }
+
+  function closeStationPanel() {
+    stationPanel.classList.remove('open');
+    stationPanel.setAttribute('aria-hidden', 'true');
+    selectedStationId = null;
+    if (selectedMarker) {
+      selectedMarker.setStyle(getFuelDotStyle(false));
+      selectedMarker = null;
+    }
+  }
+
+  function selectFuelMarker(marker, station) {
+    if (selectedMarker && selectedMarker !== marker) {
+      selectedMarker.setStyle(getFuelDotStyle(false));
+    }
+    selectedMarker = marker;
+    marker.setStyle(getFuelDotStyle(true));
+    openStationPanel(station);
+  }
+
+  /* ── Overpass queries ───────────────────────────────────────────────── */
+  function buildRoadQuery(bboxStr, highwayTypes) {
+    const parts = highwayTypes.map(function (hw) {
+      return 'way["highway"="' + hw + '"](' + bboxStr + ');';
+    }).join('\n');
+    return '[out:json][timeout:60];\n(\n' + parts + '\n);\nout geom;';
+  }
+
+  function buildCombinedRoadQuery(bboxStr, highwayTypes) {
+    if (!highwayTypes.length) return null;
+    return buildRoadQuery(bboxStr, highwayTypes);
+  }
+
+  function buildFuelQuery(bboxStr) {
+    return '[out:json][timeout:60];\n(\n' +
+      '  node["amenity"="fuel"](' + bboxStr + ');\n' +
+      '  way["amenity"="fuel"](' + bboxStr + ');\n' +
+      ');\nout center;';
+  }
+
+  function bboxString(bbox) {
+    const sw = bbox.getSouthWest();
+    const ne = bbox.getNorthEast();
+    return sw.lat + ',' + sw.lng + ',' + ne.lat + ',' + ne.lng;
+  }
+
+  async function fetchOverpass(query) {
+    let lastError;
+    for (let attempt = 0; attempt < OVERPASS_URLS.length; attempt++) {
+      const url = OVERPASS_URLS[(overpassIndex + attempt) % OVERPASS_URLS.length];
+      const controller = new AbortController();
+      const timeout = setTimeout(function () { controller.abort(); }, 95000);
+      try {
+        const resp = await fetch(url, {
+          method: 'POST',
+          body: 'data=' + encodeURIComponent(query),
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          signal: controller.signal
+        });
+        clearTimeout(timeout);
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        overpassIndex = (overpassIndex + attempt) % OVERPASS_URLS.length;
+        return data;
+      } catch (err) {
+        clearTimeout(timeout);
+        lastError = err;
+      }
+    }
+    throw lastError || new Error('Overpass request failed');
+  }
+
+  /* ── Render helpers ─────────────────────────────────────────────────── */
+  function renderRoads(elements, targetGroup) {
+    elements.forEach(function (el) {
+      if (el.type !== 'way' || !el.geometry || el.geometry.length < 2) return;
+      const hw = (el.tags && el.tags.highway) || '';
+      const style = ROAD_STYLES[hw] || { color: '#95a5a6', weight: 1.5, opacity: 0.6 };
+      const latlngs = el.geometry.map(function (pt) { return [pt.lat, pt.lon]; });
+      const name = (el.tags && (el.tags.name || el.tags.ref)) || hw;
+      const ref  = (el.tags && el.tags.ref) ? ' [' + el.tags.ref + ']' : '';
+      L.polyline(latlngs, style).bindPopup(
+        '<strong>' + escapeHtml(name) + '</strong>' + escapeHtml(ref) +
+        '<br /><em>' + escapeHtml(hw) + '</em>'
+      ).addTo(targetGroup);
+      counts.roads++;
+    });
+  }
+
+  function renderFuel(elements, targetGroup, bbox) {
+    const style = getFuelDotStyle(false);
+    const sw = bbox.getSouthWest();
+    const ne = bbox.getNorthEast();
+
+    elements.forEach(function (el) {
+      let lat, lon;
+      if (el.type === 'node') {
+        lat = el.lat; lon = el.lon;
+      } else if (el.center) {
+        lat = el.center.lat; lon = el.center.lon;
+      } else return;
+
+      if (lat < sw.lat || lat > ne.lat || lon < sw.lng || lon > ne.lng) return;
+
+      const station = buildStationRecord(el, lat, lon);
+      stationRegistry[station.id] = station;
+
+      const marker = L.circleMarker([lat, lon], Object.assign({
+        className: 'fuel-dot-marker',
+        pane: 'markerPane'
+      }, style));
+
+      marker.on('click', function (e) {
+        L.DomEvent.stopPropagation(e);
+        selectFuelMarker(marker, station);
+      });
+
+      marker.bindTooltip(escapeHtml(station.name), {
+        direction: 'top',
+        offset: [0, -10],
+        opacity: 0.95
+      });
+
+      marker.addTo(targetGroup);
+      fuelMarkers.push({ marker: marker, stationId: station.id });
+
+      if (selectedStationId === station.id) {
+        selectFuelMarker(marker, station);
+      }
+
+      counts.fuel++;
+    });
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  /* ── Main loader ────────────────────────────────────────────────────── */
+  async function loadVisibleData(force) {
+    const zoom = map.getZoom();
+    const bbox = getLoadBbox();
+    const key  = bboxKey(bbox);
+
+    updateZoomHint(zoom);
+
+    if (zoom < MIN_LOAD_ZOOM) {
+      clearLayerGroups();
+      if (loadZoneRect) { map.removeLayer(loadZoneRect); loadZoneRect = null; }
+      setStatus('Zoom in to level ' + MIN_LOAD_ZOOM + '+ to load roads & gas stations for this area', false);
+      updateStats(bbox);
+      lastBboxKey = '';
+      return;
+    }
+
+    if (isViewportTooLarge(bbox, zoom)) {
+      setStatus('Area too large – zoom in a bit more for faster loading', false);
+      return;
+    }
+
+    if (!force && key === lastBboxKey) return;
+    lastBboxKey = key;
+
+    if (activeFetch) activeFetch.abort();
+    const controller = new AbortController();
+    activeFetch = controller;
+
+    clearLayerGroups();
+    updateLoadZoneOutline(bbox);
+    setStatus('Loading zone on screen (zoom ' + zoom + ')…', true);
+
+    const bboxStr = bboxString(bbox);
+    const tasks = [];
+
+    const roadTypesByLayer = [];
+    const roadLayerMap = [];
+
+    if (isLayerEnabled('motorway') && zoom >= LAYER_CONFIG.motorway.minZoom) {
+      LAYER_CONFIG.motorway.highways.forEach(function (hw) {
+        roadTypesByLayer.push(hw);
+        roadLayerMap.push({ hw: hw, group: LAYER_CONFIG.motorway.group });
+      });
+    }
+    if (isLayerEnabled('national') && zoom >= LAYER_CONFIG.national.minZoom) {
+      LAYER_CONFIG.national.highways.forEach(function (hw) {
+        roadTypesByLayer.push(hw);
+        roadLayerMap.push({ hw: hw, group: LAYER_CONFIG.national.group });
+      });
+    }
+    if (isLayerEnabled('departmental') && zoom >= LAYER_CONFIG.departmental.minZoom) {
+      LAYER_CONFIG.departmental.highways.forEach(function (hw) {
+        roadTypesByLayer.push(hw);
+        roadLayerMap.push({ hw: hw, group: LAYER_CONFIG.departmental.group });
+      });
+    }
+
+    if (roadTypesByLayer.length) {
+      const query = buildCombinedRoadQuery(bboxStr, roadTypesByLayer);
+      tasks.push(
+        fetchOverpass(query).then(function (data) {
+          const groupByHw = {};
+          roadLayerMap.forEach(function (item) { groupByHw[item.hw] = item.group; });
+          (data.elements || []).forEach(function (el) {
+            if (el.type !== 'way' || !el.geometry || el.geometry.length < 2) return;
+            const hw = (el.tags && el.tags.highway) || '';
+            const group = groupByHw[hw];
+            if (!group) return;
+            const style = ROAD_STYLES[hw] || { color: '#95a5a6', weight: 1.5, opacity: 0.6 };
+            const latlngs = el.geometry.map(function (pt) { return [pt.lat, pt.lon]; });
+            const name = (el.tags && (el.tags.name || el.tags.ref)) || hw;
+            const ref  = (el.tags && el.tags.ref) ? ' [' + el.tags.ref + ']' : '';
+            L.polyline(latlngs, style).bindPopup(
+              '<strong>' + escapeHtml(name) + '</strong>' + escapeHtml(ref) +
+              '<br /><em>' + escapeHtml(hw) + '</em>'
+            ).addTo(group);
+            counts.roads++;
+          });
+        })
+      );
+    }
+
+    if (isLayerEnabled('fuel') && zoom >= LAYER_CONFIG.fuel.minZoom) {
+      tasks.push(
+        fetchOverpass(buildFuelQuery(bboxStr))
+          .then(function (data) {
+            renderFuel(data.elements || [], LAYER_CONFIG.fuel.group, bbox);
+          })
+      );
+    }
+
+    if (tasks.length === 0) {
+      const hints = [];
+      if (!isLayerEnabled('motorway') && !isLayerEnabled('national') &&
+          !isLayerEnabled('departmental') && !isLayerEnabled('fuel')) {
+        hints.push('Enable at least one layer');
+      }
+      if (zoom < 9 && isLayerEnabled('national')) hints.push('Zoom ≥9 for national roads');
+      if (zoom < 11 && isLayerEnabled('departmental')) hints.push('Zoom ≥11 for departmental roads');
+      setStatus(hints.join(' · ') || 'Ready', false);
+      updateStats(bbox);
+      activeFetch = null;
+      return;
+    }
+
+    try {
+      await Promise.all(tasks);
+      if (controller.signal.aborted) return;
+      setStatus(
+        'Zone loaded: ' + counts.roads.toLocaleString() + ' roads, ' +
+        counts.fuel.toLocaleString() + ' gas stations · Zoom ' + zoom,
+        false
+      );
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      console.error(err);
+      setStatus('Load failed – zoom in closer or click Reload. (' + (err.message || err) + ')', false);
+    } finally {
+      updateStats(bbox);
+      if (activeFetch === controller) activeFetch = null;
+    }
+  }
+
+  function scheduleLoad(force) {
+    clearTimeout(loadTimer);
+    loadTimer = setTimeout(function () { loadVisibleData(force); }, force ? 0 : 900);
+  }
+
+  /* ── Events ───────────────────────────────────────────────────────── */
+  map.on('moveend', function () { scheduleLoad(false); });
+  map.on('zoomend', function () {
+    lastBboxKey = '';
+    updateZoomHint(map.getZoom());
+    updateFuelDotSizes();
+    updateZoomButtons();
+    scheduleLoad(false);
+  });
+
+  ['motorway', 'national', 'departmental', 'fuel'].forEach(function (key) {
+    document.getElementById(LAYER_CONFIG[key].checkbox).addEventListener('change', function () {
+      lastBboxKey = '';
+      scheduleLoad(true);
+    });
+  });
+
+  document.getElementById('btn-europe').addEventListener('click', function () {
+    map.fitBounds(EUROPE_BOUNDS, { padding: [20, 20] });
+  });
+
+  document.getElementById('btn-reload').addEventListener('click', function () {
+    lastBboxKey = '';
+    scheduleLoad(true);
+  });
+
+  /* ── Zoom controls ──────────────────────────────────────────────────── */
+  const btnZoomIn  = document.getElementById('btn-zoom-in');
+  const btnZoomOut = document.getElementById('btn-zoom-out');
+
+  function updateZoomButtons() {
+    const z = map.getZoom();
+    btnZoomIn.disabled  = z >= map.getMaxZoom();
+    btnZoomOut.disabled = z <= map.getMinZoom();
+  }
+
+  btnZoomIn.addEventListener('click', function () {
+    map.zoomIn();
+  });
+  btnZoomOut.addEventListener('click', function () {
+    map.zoomOut();
+  });
+
+  document.getElementById('station-panel-close').addEventListener('click', closeStationPanel);
+
+  /* ── Initial load ───────────────────────────────────────────────────── */
+  map.whenReady(function () {
+    updateZoomButtons();
+    updateZoomHint(map.getZoom());
+    scheduleLoad(true);
+  });
+})();
+</script>
+</body>
+</html>
